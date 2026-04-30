@@ -1,0 +1,861 @@
+---
+title: "Guppie growth and ucrit"
+author: "Daniel Ritchie"
+date: "2023-09-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+```{r}
+library(dplyr)
+library(tidyverse)
+library(ggplot2)
+library(lme4)
+library(dplyr)
+library(rptR)
+library(lmPerm)
+library(rptR)
+```
+
+
+```{r}
+guppie_ucritpilot <- read_csv("~/Desktop/phd/Documents/Chapter 2/BPA stuff/BPA Ucrit pilot sheet.csv")
+```
+
+```{r}
+str(guppie_ucritpilot)
+```
+
+print(pilotrep)
+```{r}
+pilotrep <- rpt( Ucrit ~ (1 | ID), grname = ( "ID"), data = guppie_ucritpilot, datatype = "Gaussian",
+    nboot = 1000, npermut = 1000)
+
+```
+
+```{r}
+print(pilotrep)
+```
+
+```{r}
+## IMPORT DATA
+guppie_length <- read_csv("~/Desktop/phd/Documents/Chapter 2/BPA stuff/Guppie_length.csv")
+
+## CONVERT TO LONG FORMAT 
+guppie_length <- gather(guppie_length, Day, Length, "0","14","21","28","35","42","49","56","63","70","77","91", factor_key=FALSE)
+guppie_length
+
+guppie_length$Day <- as.numeric(guppie_length$Day)
+guppie_length$Sex <- as.factor(guppie_length$Sex)
+guppie_length$Temperature <- as.factor(guppie_length$Temperature)
+guppie_length$ID <- as.factor(guppie_length$ID)
+guppie_length$BPA <- as.factor(guppie_length$BPA)
+guppie_length <- guppie_length %>%
+  mutate(Days_sc = scale(Day))
+guppie_length$Days_sc2 <- guppie_length$Days_sc^2
+```
+
+
+
+```{r}
+str(guppie_length)
+```
+
+
+
+
+
+
+
+
+
+
+
+##Analyse data 
+
+# Length
+
+
+```{r}
+ggplot(guppie_length, aes(Day, Length, group = ID)) +
+  geom_line(alpha = 0.3) +
+  theme_classic()
+```
+
+```{r}
+
+guppie_lengthLM <- lmer(Length ~ (Days_sc+Days_sc2)  * Temperature * BPA  + (1|Sex)+ (1|Block...3)+ (Days_sc|ID), data = guppie_length)
+
+#summary(guppie_lengthLM)
+anova(guppie_lengthLM)
+r.squaredGLMM(guppie_lengthLM)
+```
+
+
+```{r}
+# Build grid manually — add Sex as NA to satisfy the model
+pred_grid <- expand.grid(
+  Days_sc     = Days_sc_seq,
+  Temperature = c("21", "28"),
+  BPA         = c("N", "Y"),
+  Sex         = NA  # random effect, set to NA so predict ignores it
+) %>%
+  mutate(Days_sc2 = Days_sc^2,
+         Day      = Days_sc * Day_sd + Day_mean)
+
+# Fixed effects predictions only (re.form = NA ignores ALL random effects)
+pred_grid$emmean <- predict(guppie_lengthLM, 
+                            newdata = pred_grid, 
+                            re.form = NA,
+                            allow.new.levels = TRUE)
+
+# CIs using bootMer — no extra package needed
+boot_ci <- bootMer(guppie_lengthLM,
+                   FUN = function(m) predict(m, newdata = pred_grid, re.form = NA,
+                                             allow.new.levels = TRUE),
+                   nsim = 1000,  
+                   use.u = FALSE,
+                   type = "parametric")
+
+pred_df_length <- pred_grid %>%
+  mutate(lower.CL = apply(boot_ci$t, 2, quantile, 0.025),
+         upper.CL = apply(boot_ci$t, 2, quantile, 0.975))
+```
+
+
+
+
+
+
+
+
+
+```{r}
+# ── Plot ──────────────────────────────────────────────────────────────────────
+length_growth <- ggplot() +
+  
+  # Raw individual points
+  geom_point(data = guppie_length,
+             aes(x = Day, y = Length, color = BPA),
+             alpha = 0.3, size = 0.8) +
+  
+  # Individual trajectories
+  geom_line(data = guppie_length,
+            aes(x = Day, y = Length, group = ID, color = BPA),
+            alpha = 0.15, linewidth = 0.3) +
+  
+  # Confidence ribbon
+  geom_ribbon(data = pred_df_length,
+              aes(x = Day, ymin = lower.CL, ymax = upper.CL, fill = BPA),
+              alpha = 0.2, color = NA) +
+  
+  # Model predicted mean trajectory
+  geom_line(data = pred_df_length,
+            aes(x = Day, y = emmean, color = BPA),
+            linewidth = 1.2) +
+  
+  facet_wrap(~ Temperature,
+             labeller = labeller(Temperature = c("21" = "21°C", "28" = "28°C"))) +
+  
+  scale_color_manual(values = c("N" = "#2C7BB6", "Y" = "#D7191C"),
+                     labels = c("N" = "Control", "Y" = "BPA")) +
+  scale_fill_manual(values  = c("N" = "#2C7BB6", "Y" = "#D7191C"),
+                    labels  = c("N" = "Control", "Y" = "BPA")) +
+
+  scale_x_continuous(limits = c(0, 100), breaks = seq(0, 100, by = 20))+
+  scale_y_continuous(limits = c(0, 2), breaks = seq(0, 2, by = 0.5))+
+  labs(x = "Days post-hatch", y = "BL (cm)",
+       color = "BPA exposure", fill = "BPA exposure") +
+  
+  theme_classic(base_size = 14) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold", size = 14),
+        legend.position = "bottom",
+        plot.caption = element_text(hjust = 0, size = 10,
+                                    face = "plain",
+                                    margin = margin(t = 10)))
+
+length_growth
+```
+```{r}
+ggsave("~/Desktop/phd/Documents/Chapter_1_Honours/TELO.tiff", length_growth, width = 7.5, height = 4, dpi = 300)
+```
+
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(emmeans)
+
+# Generate predicted values
+pred_df <- emmeans(guppie_lengthLM, ~ Day * Temperature * BPA, 
+                   at = list(Day = seq(min(guppie_length$Day), 
+                                           max(guppie_length$Day), length.out = 50))) %>%
+  as.data.frame()
+
+# Plot
+length_growth <- ggplot() +
+  # raw points
+  geom_point(data = guppie_length, 
+             aes(x = Day, y = Length, color = BPA, shape = BPA),
+             alpha = 0.4, position = position_jitter(width = 0, height = 0)) +
+  
+  # individual lines (optional, lighter)
+  geom_line(data = guppie_length, 
+            aes(x = Day, y = Length, group = ID, color = BPA),
+            alpha = 0.2) +
+
+  # model prediction lines
+  geom_line(data = pred_df, 
+            aes(x = Day, y = emmean, color = BPA),
+            size = 1.2) +
+
+  # confidence ribbon
+  #geom_ribbon(data = pred_df, 
+             # aes(x = Days, ymin = lower.CL, ymax = upper.CL, fill = Treatment),
+             # alpha = 0.2, color = NA) +
+  
+  facet_wrap(~ Temperature) +
+  scale_colour_manual(
+    values = c(
+      "N" = "#2C7BB6", 
+      "Y" = "#D7191C"
+    ))+
+  labs(x = "Days post-hatch", y = "BL (cm)",
+       color = "BPA", fill = "BPA") +
+  theme_classic(base_size = 14)
+length_growth
+```
+```{r}
+ggsave("~/Desktop/phd/Documents/Chapter_1_Honours/TELO.tiff", length_growth, width = 7.5, height = 4, dpi = 300)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Mass 
+```{r}
+## IMPORT DATA
+guppie_mass <- read_csv("~/Desktop/phd/Documents/Chapter 2/BPA stuff/Guppie_mass.csv")
+## CONVERT TO LONG FORMAT 
+guppie_mass <- gather(guppie_mass, Day, Mass, "35","42","49","56","63","70","77","91", factor_key=FALSE)
+
+guppie_mass$Day <- as.numeric(guppie_mass$Day)
+guppie_mass$Sex <- as.factor(guppie_mass$Sex)
+guppie_mass$Temperature <- as.factor(guppie_mass$Temperature)
+guppie_mass$ID <- as.factor(guppie_mass$ID)
+guppie_mass$BPA <- as.factor(guppie_mass$BPA)
+guppie_mass <- guppie_mass %>%
+  mutate(Days_sc = scale(Day))
+guppie_mass
+```
+
+```{r}
+ggplot(guppie_mass, aes(Day, Mass, group = ID)) +
+  geom_line(alpha = 0.3) +
+  theme_classic()
+```
+
+```{r}
+guppie_mass$Days_sc2 <- guppie_mass$Days_sc^2
+guppie_massLM <- lmer(Mass ~ (Days_sc + Days_sc2) * Temperature * BPA  + (1|Sex)+ (1|Block)+ (Days_sc|ID), data = guppie_mass)
+
+summary(guppie_lengthLM)
+r.squaredGLMM(guppie_massLM)
+#icc(guppie_massLM)
+anova(guppie_massLM)
+```
+
+
+
+
+
+
+
+```{r}
+
+# Build grid manually — add Sex as NA to satisfy the model
+pred_grid <- expand.grid(
+  Days_sc     = Days_sc_seq,
+  Temperature = c("21", "28"),
+  BPA         = c("N", "Y"),
+  Sex         = NA  # random effect, set to NA so predict ignores it
+) %>%
+  mutate(Days_sc2 = Days_sc^2,
+         Day      = Days_sc * Day_sd + Day_mean)
+
+# Fixed effects predictions only (re.form = NA ignores ALL random effects)
+pred_grid$emmean <- predict(guppie_massLM, 
+                            newdata = pred_grid, 
+                            re.form = NA,
+                            allow.new.levels = TRUE)
+
+# CIs using bootMer — no extra package needed
+boot_ci <- bootMer(guppie_massLM,
+                   FUN = function(m) predict(m, newdata = pred_grid, re.form = NA,
+                                             allow.new.levels = TRUE),
+                   nsim = 200,  # increase to 1000 for final figure
+                   use.u = FALSE,
+                   type = "parametric")
+
+pred_df_length <- pred_grid %>%
+  mutate(lower.CL = apply(boot_ci$t, 2, quantile, 0.025),
+         upper.CL = apply(boot_ci$t, 2, quantile, 0.975))
+```
+
+
+
+
+```{r}
+# ── Plot ─────────────────────────────────────────────────────────────────────
+mass_growth <- ggplot() +
+  
+  # Raw individual points
+  geom_point(data = guppie_mass,
+             aes(x = Day, y = Mass, color = BPA),
+             alpha = 0.3, size = 0.8) +
+  
+  # Individual trajectories (subtle)
+  geom_line(data = guppie_mass,
+            aes(x = Day, y = Mass, group = ID, color = BPA),
+            alpha = 0.15, linewidth = 0.3) +
+  
+  # Confidence ribbon from model
+  geom_ribbon(data = pred_df,
+              aes(x = Day, ymin = lower.CL, ymax = upper.CL, fill = BPA),
+              alpha = 0.2, color = NA) +
+  
+  # Model predicted mean trajectory
+  geom_line(data = pred_df,
+            aes(x = Day, y = emmean, color = BPA),
+            linewidth = 1.2) +
+  
+  facet_wrap(~ Temperature, 
+             labeller = labeller(Temperature = c("21" = "21°C", "28" = "28°C"))) +
+  
+  scale_color_manual(values = c("N" = "#2C7BB6", "Y" = "#D7191C"),
+                     labels = c("N" = "Control", "Y" = "BPA")) +
+  scale_fill_manual(values  = c("N" = "#2C7BB6", "Y" = "#D7191C"),
+                    labels  = c("N" = "Control", "Y" = "BPA")) +
+  scale_x_continuous(limits = c(0, 100), breaks = seq(0, 100, by = 20))+
+  scale_y_continuous(limits = c(0, 0.125), breaks = seq(0, 1.125, by = 0.025))+
+  labs(x = "Days post-hatch", y = "Mass (g)",
+       color = "BPA exposure", fill = "BPA exposure") +
+  
+  theme_classic(base_size = 14) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold", size = 14),
+        legend.position = "bottom")
+
+mass_growth
+```
+
+
+```{r}
+ggsave("~/Desktop/phd/Documents/Chapter_1_Honours/TELO.tiff", mass_growth, width = 7.5, height = 4, dpi = 300)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## u crit 
+
+```{r}
+guppie_ucrit <- read_csv("~/Desktop/phd/Documents/Chapter 2/BPA stuff/Guppie_ucrit.csv")
+guppie_ucrit$Sex <- as.factor(guppie_ucrit$Sex)
+guppie_ucrit$Temperature <- as.factor(guppie_ucrit$Temperature)
+guppie_ucrit$ID <- as.factor(guppie_ucrit$ID)
+```
+
+```{r}
+str(guppie_ucrit)
+```
+
+
+```{r}
+summary(guppie_ucrit)
+```
+
+
+
+```{r}
+
+guppie_ucritsystem <- aov(`Ucrit (body length/s)` ~ `Power supply` + `Flow meter` + Flume , data = guppie_ucrit)
+
+
+summary(guppie_ucritsystem)
+```
+
+```{r}
+
+guppie_bclm <- lmer(FBC ~ Temperature * BPA +Sex + (1|Block), data = guppie_ucrit)
+
+anova(guppie_bclm)
+summary(guppie_bclm)
+r.squaredGLMM(guppie_bclm)
+#emmeans(guppie_bclm, pairwise~ Temperature*BPA*Sex)
+```
+
+
+```{r}
+
+guppie_ucritlm <- lmer(`Ucrit (body length/s)` ~ Temperature * BPA +(1|Sex) + (1|Block), data = guppie_ucrit)
+
+anova(guppie_ucritlm)
+summary(guppie_ucritlm)
+r.squaredGLMM(guppie_ucritlm)
+emmeans(guppie_ucritlm, pairwise~ Temperature)
+```
+
+
+
+
+```{r}
+# Create letter assignments manually
+letter_df <- data.frame(
+  Temperature = c("21", "21", "28", "28", "21", "21", "28", "28"),
+  BPA = c("N", "Y", "N", "Y", "N", "Y", "N", "Y"),
+  Sex = c("F", "F", "F", "F", "M", "M", "M", "M"),
+  letters = c("ab", "b", "ab", "ab", "ab", "ab", "a", "ab")
+)
+```
+
+
+```{r}
+# Merge with your means to get y positions
+means_df <- guppie_ucrit %>%
+  group_by(Temperature, BPA) %>%
+  summarise(
+    mean_y = mean(`Ucrit (body length/s)`, na.rm = TRUE),
+    se_y = sd(`Ucrit (body length/s)`, na.rm = TRUE) / sqrt(n()),
+    .groups = "drop"
+  )
+
+#letter_df <- left_join(letter_df, means_df, by = c("Temperature", "BPA", "Sex"))
+
+# Plot with manual letters
+ucrit_plot <- ggplot(guppie_ucrit,
+       aes(x = Temperature,
+           y = `Ucrit (body length/s)`,
+           fill = BPA,
+           shape = BPA)) +     
+  geom_point(position = pjd,
+             size = 2.5,
+             alpha = 0.2,
+             colour = "black") +
+  stat_summary(
+    aes(fill = BPA),
+    fun.data = mean_se,
+    geom = "errorbar",
+    linewidth = 2,
+    width = 0,
+    position = pd
+  ) +
+  stat_summary(
+    aes(fill = BPA),
+    fun = mean,
+    geom = "point",
+    shape = 21,
+    size = 4,
+    colour = "black",
+    position = pd
+  ) +
+  
+  # Add letters
+  geom_text(data = letter_df,
+            aes(x = Temperature, y = 15 , label = letters, fill = NULL),
+            position = position_dodge(width = 0.8),
+            vjust = -0.5,
+            size = 5,
+            colour = "black",
+            show.legend = FALSE) +
+  
+  scale_shape_manual(values = c("N" = 16, "Y" = 17)) +
+  scale_fill_manual(
+    values = c(
+      "N" = "#2C7BB6", 
+      "Y" = "#D7191C")) +
+  labs(x = "Temperature (°C)",
+      # y = "Ucrit (body length/s)") 
+      y = expression(U[crit]~"(BL"~s^-1*")")) +
+  theme_classic() +
+  #facet_wrap(~Sex) +
+  theme(
+    axis.title = element_text(size = 16, colour = "black"),
+    axis.text  = element_text(size = 14, colour = "black"),
+    axis.line  = element_line(linewidth = 1.2, colour = "black"),
+    legend.position = "none"
+  )
+
+ucrit_plot
+```
+```{r}
+ggsave("~/Desktop/phd/Documents/Chapter_1_Honours/TELO.tiff", ucrit_plot, width = 7.5, height = 4, dpi = 300)
+```
+
+
+
+```{r}
+## IMPORT DATA
+pictus_SC_TELO <- read_csv("~/Desktop/phd/Documents/Chapter 2/BPA stuff/STANDARD CURVE RUN 1.csv")
+
+```
+
+```{r}
+# Calculate R-squared values for each group
+r2_data <- data.frame(
+  group = c("MCIR", "TELB"),
+  r2 = c(0.99, 0.99) # Replace with your actual R² values
+)
+
+```
+
+```{r}
+## Graph of body temp and O2 by pop
+pictus_SC_TELO_graph <- ggplot(pictus_SC_TELO, aes(x = log(`Given conc`), y= Cq, shape= Primer))+
+   geom_point(size = 2, alpha = 0.8, color = "black", fill = "white") +  # Use color and fill for outline
+  scale_shape_manual(values = c("TELB" = 21, "MCIR" = 24)) + 
+  stat_smooth(method = "lm", se =FALSE, colour ="black", linewidth =0.7)+
+geom_text(
+    data = r2_data,
+    aes(
+      x = 1.9, y = c(21, 14), # Adjust positions for each group
+      label = paste0("R² = ", r2)
+    ),
+    inherit.aes = FALSE,
+    size = 4
+  ) +
+  xlab("log(Relative DNA concentration)")+
+  theme_classic()
+pictus_SC_TELO_graph
+```
+
+
+```{r}
+ggsave("SC_CHAPTER222.png", pictus_SC_TELO_graph,
+  width = 10,
+  height = 10,
+  units = "cm")
+```
+
+```{r}
+GS_tissue <- read_csv("~/Desktop/phd/Documents/Chapter 2/BPA stuff/P_reticula_GS.csv") 
+```
+```{r}
+
+library(irr)
+
+# Separate Telomere and MC1R data
+telomere_data <- GS_tissue[GS_tissue$Amplicon == "TELB", c("Rep.1", "Rep.2", "Rep.3")]
+mc1r_data <- GS_tissue[GS_tissue$Amplicon == "MC1R", c("Rep.1", "Rep.2", "Rep.3")]
+
+# Quick CV calculations only
+telomere_intra <- mean(apply(telomere_data, 1, function(x) sd(x, na.rm=TRUE)/mean(x, na.rm=TRUE)*100), na.rm=TRUE)
+telomere_inter <- sd(rowMeans(telomere_data, na.rm=TRUE), na.rm=TRUE)/mean(rowMeans(telomere_data, na.rm=TRUE), na.rm=TRUE)*100
+
+s18_intra <- mean(apply(mc1r_data, 1, function(x) sd(x, na.rm=TRUE)/mean(x, na.rm=TRUE)*100), na.rm=TRUE)
+s18_inter <- sd(rowMeans(mc1r_data, na.rm=TRUE), na.rm=TRUE)/mean(rowMeans(mc1r_data, na.rm=TRUE), na.rm=TRUE)*100
+
+cat("Telomere - Intra:", round(telomere_intra, 2), "%  Inter:", round(telomere_inter, 2), "%\n")
+cat("18s      - Intra:", round(s18_intra, 2), "%  Inter:", round(s18_inter, 2), "%\n")
+```
+
+
+
+
+
+```{r}
+guppie_telos <- read_csv("~/Desktop/phd/Documents/Chapter 2/BPA stuff/guppie_telos.csv")
+guppie_telos$Sex <- as.factor(guppie_telos$Sex)
+guppie_telos$Temperature <- as.factor(guppie_telos$Temperature)
+guppie_telos$ID <- as.factor(guppie_telos$ID)
+guppie_telos$MDA_run <- as.factor(guppie_telos$MDA_run)
+```
+
+
+```{r}
+
+guppie_teloslm <- lmer(rtl ~ Temperature * BPA  +(1|Sex) + (1|Block), data = guppie_telos)
+
+anova(guppie_teloslm)
+summary(guppie_teloslm)
+r.squaredGLMM(guppie_teloslm)
+emmeans(guppie_teloslm, pairwise~ Temperature*BPA)
+#check_model(guppie_teloslm)
+```
+
+```{r}
+means_df <- guppie_telos %>%
+  group_by(Temperature) %>%
+  summarise(
+    mean_y = mean(rtl, na.rm = TRUE),
+    se_y = sd(rtl, na.rm = TRUE) / sqrt(n()),
+    .groups = "drop"
+  )
+```
+
+
+```{r}
+letter_df <- data.frame(
+  Temperature = c("21", "28", "21", "28"),
+  BPA = c("N", "N", "Y", "Y"),
+  letters = c("a", "ab", "a", "b")
+)
+# Merge with your means to get y positions
+means_df <- guppie_telos %>%
+  group_by(Temperature, BPA) %>%
+  summarise(
+    mean_y = mean(rtl, na.rm = TRUE),
+    se_y = sd(rtl, na.rm = TRUE) / sqrt(n()),
+    .groups = "drop"
+  )
+
+letter_df <- left_join(letter_df, means_df, by = c("Temperature", "BPA"))
+
+# Plot with manual letters
+telos_plot <- ggplot(guppie_telos,
+       aes(x = Temperature,
+           y = rtl,
+           fill = BPA,
+           shape = BPA)) +     
+  geom_point(position = pjd,
+             size = 2.5,
+             alpha = 0.2,
+             colour = "black") +
+  stat_summary(
+    aes(fill = BPA),
+    fun.data = mean_se,
+    geom = "errorbar",
+    linewidth = 2,
+    width = 0,
+    position = pd
+  ) +
+  stat_summary(
+    aes(fill = BPA),
+    fun = mean,
+    geom = "point",
+    shape = 21,
+    size = 4,
+    colour = "black",
+    position = pd
+  ) +
+  
+ # Add letters
+  geom_text(data = letter_df,
+           aes(x = Temperature, y = 1.6 , label = letters, fill = NULL),
+           position = position_dodge(width = 0.8),
+           vjust = -0.5,
+           size = 6,
+           colour = "black",
+          show.legend = FALSE) +
+  
+  
+  scale_shape_manual(values = c("N" = 16, "Y" = 17)) +
+  scale_fill_manual(
+    values = c(
+      "N" = "#2C7BB6", 
+      "Y" = "#D7191C")) +
+  labs(x = "Temperature (°C)",
+       y = "rTL") +
+  theme_classic() +
+  #facet_wrap(~Sex) +
+  theme(
+    axis.title = element_text(size = 16, colour = "black"),
+    axis.text  = element_text(size = 14, colour = "black"),
+    axis.line  = element_line(linewidth = 1.2, colour = "black"),
+    legend.position = "none"
+  )
+
+telos_plot
+```
+
+
+```{r}
+ggsave("~/Desktop/phd/Documents/Chapter_1_Honours/TELO.tiff", telos_plot, width = 7.5, height = 4, dpi = 300)
+```
+
+
+
+## MDA 
+
+```{r}
+
+guppie_mdalm <- lmer(MDA_conc ~ Temperature*BPA+ (1|Sex)+ (1|MDA_run), data = guppie_telos)
+
+anova(guppie_mdalm)
+summary(guppie_mdalm)
+r.squaredGLMM(guppie_mdalm)
+emmeans(guppie_mdalm, pairwise~ Temperature)
+#check_model(guppie_mdalm)
+```
+
+
+```{r}
+letter_df <- data.frame(
+  Temperature = c("21", "28", "21", "28"),
+  BPA = c("N", "N", "Y", "Y"),
+  letters = c("a", "b", "a", "b")) 
+# Merge with your means to get y positions
+means_df <- guppie_telos %>%
+  group_by(Temperature, BPA) %>%
+  summarise(
+    mean_y = mean(MDA_conc, na.rm = TRUE),
+    se_y = sd(MDA_conc, na.rm = TRUE) / sqrt(n()),
+    .groups = "drop"
+  )
+
+#letter_df <- left_join(letter_df, means_df, by = c("Temperature", "BPA"))
+
+# Plot with manual letters
+MDA_plot <- ggplot(guppie_telos,
+       aes(x = Temperature,
+           y = MDA_conc,
+           fill = BPA,
+           shape = BPA)) +     
+  geom_point(position = pjd,
+             size = 2.5,
+             alpha = 0.2,
+             colour = "black") +
+  stat_summary(
+    aes(fill = BPA),
+    fun.data = mean_se,
+    geom = "errorbar",
+    linewidth = 2,
+    width = 0,
+    position = pd
+  ) +
+  stat_summary(
+    aes(fill = BPA),
+    fun = mean,
+    geom = "point",
+    shape = 21,
+    size = 4,
+    colour = "black",
+    position = pd
+  ) +
+  
+ # Add letters
+  geom_text(data = letter_df,
+           aes(x = Temperature, y = 0.7 , label = letters, fill = NULL),
+          position = position_dodge(width = 0.8),
+          vjust = -0.5,
+           size = 6,
+           colour = "black",
+         show.legend = FALSE) +
+  
+  
+  scale_shape_manual(values = c("N" = 16, "Y" = 17)) +
+  scale_fill_manual(
+    values = c(
+      "N" = "#2C7BB6", 
+      "Y" = "#D7191C")) +
+  labs(x = "Temperature (°C)",
+       y = "MDA nmol/mg") +
+  theme_classic() +
+  #facet_wrap(~Sex) +
+  theme(
+    axis.title = element_text(size = 16, colour = "black"),
+    axis.text  = element_text(size = 14, colour = "black"),
+    axis.line  = element_line(linewidth = 1.2, colour = "black"),
+    legend.position = "none"
+  )
+
+MDA_plot
+```
+
+```{r}
+ggsave("~/Desktop/phd/Documents/Chapter_1_Honours/TELO.tiff", MDA_plot, width = 7.5, height = 4, dpi = 300)
+```
+
+
+```{r}
+# Basic correlation test
+cor.test(guppie_telos$rtl, guppie_telos$MDA_conc, method = "pearson")
+
+# Or if you want Spearman (for non-normal data)
+cor.test(guppie_telos$rtl, guppie_telos$MDA_conc, method = "spearman")
+
+# Visualize the relationship
+plot(guppie_telos$rtl ~ guppie_telos$MDA_conc, 
+     xlab = "MDA Concentration", 
+     ylab = "Relative Telomere Length",
+     main = "rtl vs MDA")
+abline(lm(rtl ~ MDA_conc, data = guppie_telos), col = "red")
+
+# Or with ggplot2
+library(ggplot2)
+ggplot(guppie_telos, aes(x = MDA_conc, y = rtl)) +
+  geom_point() +
+  geom_smooth(method = "lm") +
+  labs(x = "MDA Concentration", 
+       y = "Relative Telomere Length",
+       title = "Relationship between rtl and MDA") +
+  theme_classic()
+```
+
+
+```{r}
+# If you want to check by treatment groups
+library(ggplot2)
+MDA_RTL <- ggplot(guppie_telos, aes(x = MDA_conc, y = rtl, color = BPA)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = TRUE) +
+  scale_colour_manual(
+    values = c(
+      "N" = "#2C7BB6", 
+      "Y" = "#D7191C")) +
+  facet_wrap(~Temperature) +
+  labs(x = "MDA nmol/mg", 
+       y = "rTL") +
+  theme_classic()
+MDA_RTL
+```
+```{r}
+ggsave("~/Desktop/phd/Documents/Chapter_1_Honours/TELO.tiff", MDA_RTL, width = 7.5, height = 4, dpi = 300)
+```
+
+```{r}
+
+model_full <- lmer(rtl ~ MDA_conc * Temperature * BPA + (1|Sex)+(1|Block), data = guppie_telos)
+summary(model_full)
+r.squaredGLMM(model_full)
+anova(model_full)
+```
+
+```{r}
+ggplot(guppie_telos, aes(x = MDA_conc, y = rtl)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = TRUE) +
+
+  #facet_wrap(~Temperature) +
+  labs(x = "MDA Concentration", 
+       y = "Relative Telomere Length") +
+  theme_classic()
+```
+
